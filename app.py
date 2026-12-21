@@ -141,7 +141,7 @@ init_db()
 
 CHILDREN = {
     'romi': {'name': 'Romi', 'start': '2024-01'},
-    'agam': {'name': 'Agam', 'start': '2026-10'},
+    'agam': {'name': 'Agam', 'start': '2026-11'},
 }
 def _child(value):
     return value if value in CHILDREN else 'romi'
