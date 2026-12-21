@@ -121,6 +121,10 @@ def init_db():
             f'CREATE TABLE IF NOT EXISTS stock_trade (id {ID_TYPE}, symbol TEXT NOT NULL, trade_date TEXT NOT NULL, shares REAL NOT NULL, sell_price REAL NOT NULL, cost_basis REAL NOT NULL, notes TEXT DEFAULT \'\')',
         ]:
             run_ddl(conn, sql)
+        try:
+            run_ddl(conn, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_daughter_year_month ON daughter_investment (year, month)')
+        except Exception as e:
+            print(f'WARNING: daughter unique index not created (duplicate months may exist): {e}')
         close_db(conn)
         print('Database initialized successfully')
     except Exception as e:
@@ -763,6 +767,21 @@ def get_stocks_ytd():
         'realized_trades_ytd': len([t for t in trades if safe_date(t['trade_date']).year == today.year])
     })
 
+
+def _close_on_or_before(chart_result, target_date):
+    """Close on target_date, or the last trading day before it (never after)."""
+    from datetime import date as _dt, timedelta as _td
+    ts = chart_result.get('timestamp') or []
+    closes = chart_result['indicators']['quote'][0].get('close', [])
+    best = None
+    for t, c in zip(ts, closes):
+        if c is None:
+            continue
+        d = _dt(1970, 1, 1) + _td(seconds=t)
+        if d <= target_date:
+            best = c
+    return best
+
 # ── Daughter/Romi ─────────────────────────────────────────────────
 @app.route('/api/daughter', methods=['GET'])
 @auth_required
@@ -778,6 +797,9 @@ def add_daughter_entry():
     shares = (ils/rate)/ivv
     conn = get_db()
     rows = q(conn, 'SELECT * FROM daughter_investment ORDER BY year,month')
+    if any((r['year'], r['month']) == (d['year'], d['month']) for r in rows):
+        close_db(conn)
+        return jsonify({'error': f"Entry already exists for {d['year']}-{int(d['month']):02d}"}), 409
     prior = 0.0
     for r in rows:
         if (r['year'],r['month']) < (d['year'],d['month']): prior = r['cumulative_shares']
@@ -802,8 +824,8 @@ def fetch_ivv_prices():
     if yr and mo:
         td = min(15, calendar.monthrange(yr, mo)[1])
         target = dt(yr, mo, td); epoch = dt(1970, 1, 1)
-        p1 = int((target - epoch).days) * 86400 - 5 * 86400
-        p2 = int((target - epoch).days) * 86400 + 10 * 86400
+        p1 = int((target - epoch).days) * 86400 - 10 * 86400
+        p2 = int((target - epoch).days) * 86400 + 2 * 86400
         ivv_urls = [
             f'https://query1.finance.yahoo.com/v8/finance/chart/IVV?interval=1d&period1={p1}&period2={p2}',
             f'https://query2.finance.yahoo.com/v8/finance/chart/IVV?interval=1d&period1={p1}&period2={p2}',
@@ -828,6 +850,10 @@ def fetch_ivv_prices():
         for url in urls:
             try:
                 rd = req_lib.get(url, timeout=10, headers=headers).json()['chart']['result'][0]
+                if yr and mo:
+                    price = _close_on_or_before(rd, target)
+                    if price: return price
+                    continue
                 closes = [c for c in rd['indicators']['quote'][0].get('close', []) if c is not None]
                 if closes: return closes[-1]
                 meta = rd['meta']
@@ -844,8 +870,11 @@ def fetch_ivv_prices():
     try: result['usd_ils_rate'] = fp(ils_urls)
     except: result['usd_ils_rate'] = None
 
-    # Always fallback to open.er-api.com for USD/ILS
-    if not result.get('usd_ils_rate'):
+    # Fallback to open.er-api.com (today's rate) only for current/no month,
+    # never as a substitute for a historical month's rate.
+    from datetime import date as _today
+    _is_current = (not yr) or (yr == _today.today().year and mo == _today.today().month)
+    if not result.get('usd_ils_rate') and _is_current:
         try: result['usd_ils_rate'] = req_lib.get('https://open.er-api.com/v6/latest/USD', timeout=10).json()['rates']['ILS']
         except: result['usd_ils_rate'] = None
 
@@ -903,26 +932,26 @@ def auto_accumulate():
             # Fetch IVV price around the 15th
             td = min(15, calendar.monthrange(year, month)[1])
             target = dt(year, month, td)
-            p1 = int((target - epoch).days) * 86400 - 3 * 86400
-            p2 = int((target - epoch).days) * 86400 + 5 * 86400
+            p1 = int((target - epoch).days) * 86400 - 10 * 86400
+            p2 = int((target - epoch).days) * 86400 + 2 * 86400
             ivv_price = None; rate = None
             for host in ['query1', 'query2']:
                 try:
                     url = f'https://{host}.finance.yahoo.com/v8/finance/chart/IVV?interval=1d&period1={p1}&period2={p2}'
                     rd = req_lib.get(url, timeout=10, headers=headers).json()['chart']['result'][0]
-                    closes = [c for c in rd['indicators']['quote'][0].get('close',[]) if c]
-                    ivv_price = float(closes[-1]) if closes else float(rd['meta'].get('regularMarketPrice', 0))
+                    _p = _close_on_or_before(rd, target)
+                    ivv_price = float(_p) if _p else 0
                     if ivv_price: break
                 except: continue
             for host in ['query1', 'query2']:
                 try:
                     url = f'https://{host}.finance.yahoo.com/v8/finance/chart/USDILS=X?interval=1d&period1={p1}&period2={p2}'
                     rd = req_lib.get(url, timeout=10, headers=headers).json()['chart']['result'][0]
-                    closes = [c for c in rd['indicators']['quote'][0].get('close',[]) if c]
-                    rate = float(closes[-1]) if closes else float(rd['meta'].get('regularMarketPrice', 0))
+                    _p = _close_on_or_before(rd, target)
+                    rate = float(_p) if _p else 0
                     if rate: break
                 except: continue
-            if not rate:
+            if not rate and (year, month) == (today.year, today.month):
                 try: rate = float(req_lib.get('https://open.er-api.com/v6/latest/USD', timeout=8).json()['rates']['ILS'])
                 except: pass
             if ivv_price and rate and ivv_price > 0 and rate > 0:
@@ -985,6 +1014,7 @@ def export_data():
         'mortgage':     q(conn, 'SELECT year,month,remaining_balance FROM mortgage_entry'),
         'stocks':       q(conn, 'SELECT symbol,purchase_price,quantity,purchase_date,notes FROM stock_holding'),
         'daughter':     q(conn, 'SELECT year,month,ils_invested,usd_ils_rate,ivv_price_usd,shares_purchased,cumulative_shares FROM daughter_investment ORDER BY year,month'),
+        'ivv_purchases': q(conn, 'SELECT purchase_date,shares,price_usd FROM ivv_actual_purchase ORDER BY purchase_date'),
     }
     close_db(conn)
     buf = io.BytesIO(json.dumps(data,indent=2).encode('utf-8')); buf.seek(0)
@@ -1014,10 +1044,19 @@ def import_data():
         run(conn, 'INSERT INTO stock_holding (symbol,purchase_price,quantity,purchase_date,notes) VALUES (?,?,?,?,?)',
             (r['symbol'],r['purchase_price'],r['quantity'],r.get('purchase_date',''),r.get('notes','')))
     counts['stocks'] = len(data.get('stocks',[]))
+    _existing = {(r['year'], r['month']) for r in q(conn, 'SELECT year,month FROM daughter_investment')}
+    _added = 0
     for r in data.get('daughter',[]):
+        if (r['year'], r['month']) in _existing:
+            continue
         run(conn, 'INSERT INTO daughter_investment (year,month,ils_invested,usd_ils_rate,ivv_price_usd,shares_purchased,cumulative_shares) VALUES (?,?,?,?,?,?,?)',
             (r['year'],r['month'],r['ils_invested'],r['usd_ils_rate'],r['ivv_price_usd'],r['shares_purchased'],r['cumulative_shares']))
-    counts['daughter'] = len(data.get('daughter',[]))
+        _added += 1
+    counts['daughter'] = _added
+    for r in data.get('ivv_purchases',[]):
+        run(conn, 'INSERT INTO ivv_actual_purchase (purchase_date,shares,price_usd) VALUES (?,?,?)',
+            (r['purchase_date'],r['shares'],r['price_usd']))
+    counts['ivv_purchases'] = len(data.get('ivv_purchases',[]))
     close_db(conn); return jsonify({'status':'ok','imported':counts})
 
 @app.route('/api/debug-prices', methods=['GET'])

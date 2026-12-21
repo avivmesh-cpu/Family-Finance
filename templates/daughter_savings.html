@@ -15,6 +15,13 @@
     <div class="kpi-card"><div class="kpi-label">Months Accumulated</div><div class="kpi-value" id="kpi-months">0</div></div>
   </div>
 
+  <!-- Virtual vs Actual gap -->
+  <div class="card mb-24">
+    <div class="card-title mb-4">Virtual vs Actual</div>
+    <div class="card-subtitle mb-12">Whole shares the plan has earned vs shares actually bought</div>
+    <div id="gap-display" style="font-size:14px;color:var(--text2)">—</div>
+  </div>
+
   <!-- Forecast & Countdown -->
   <div class="grid-2 mb-24">
     <div class="card">
@@ -264,6 +271,18 @@ function updateKPIs() {
   }
   document.getElementById('kpi-value-ils').textContent = curValILS ? FF.ils(curValILS) : '—';
   document.getElementById('kpi-invested').textContent  = purchases.length ? FF.ils(totalInvestedILS) : '—';
+
+  // Virtual vs actual gap
+  const gapEl = document.getElementById('gap-display');
+  if (gapEl && last) {
+    const wholeDue = Math.floor(last.cumulative_shares);
+    const toBuy = Math.max(0, wholeDue - actualShares);
+    const estCostILS = (toBuy > 0 && liveIVV) ? toBuy * liveIVV * rate : null;
+    gapEl.innerHTML = toBuy > 0
+      ? `<span style="color:var(--gold);font-weight:600">⚠ ${toBuy.toFixed(toBuy % 1 ? 6 : 0)} share(s) to buy</span> — plan has earned ${wholeDue} whole share(s), you hold ${actualShares.toFixed(6)}` +
+        (estCostILS ? ` · estimated cost now <b>${FF.ils(estCostILS)}</b>` : '')
+      : `<span style="color:var(--green);font-weight:600">✓ Up to date</span> — plan has earned ${wholeDue} whole share(s), you hold ${actualShares.toFixed(6)}`;
+  }
 
   if (gainILS !== null) {
     const el = document.getElementById('kpi-gain');
