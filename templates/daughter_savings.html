@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Romi Savings{% endblock %}
-{% block page_title %}Romi Savings — IVV{% endblock %}
+{% block title %}{{ child_name }} Savings{% endblock %}
+{% block page_title %}{{ child_name }} Savings — IVV{% endblock %}
 {% block page_subtitle %}Auto-accumulating ₪300/month · Buy when shares cross a whole number{% endblock %}
 
 {% block content %}
@@ -133,7 +133,8 @@
 let entries = [], purchases = [], chart1 = null, chart2 = null, forecastChart = null;
 let liveIVV = null, liveILSrate = null;
 
-document.getElementById('start-month').value = '2024-01';
+const CHILD = '{{ child }}';
+document.getElementById('start-month').value = '{{ start_month }}';
 
 // ── AUTO-ACCUMULATE ──
 async function doAutoAccumulate() {
@@ -146,7 +147,7 @@ async function doAutoAccumulate() {
   const ilsPerMonth = parseFloat(document.getElementById('ils-month').value) || 300;
   try {
     const result = await FF.post('/api/daughter/auto-accumulate', {
-      start_year: +sy, start_month: +sm, ils_per_month: ilsPerMonth
+      start_year: +sy, start_month: +sm, ils_per_month: ilsPerMonth, child: CHILD
     });
     if (result.total_added > 0) {
       status.textContent = `Added ${result.total_added} month(s): ${result.added.join(', ')}`;
@@ -228,8 +229,8 @@ function updateCountdown() {
 }
 
 async function loadAll() {
-  entries   = await FF.get('/api/daughter');
-  purchases = await FF.get('/api/ivv-purchases');
+  entries   = await FF.get('/api/daughter?child=' + CHILD);
+  purchases = await FF.get('/api/ivv-purchases?child=' + CHILD);
   try {
     const live = await FF.get('/api/daughter/fetch-prices');
     liveIVV     = live.ivv_price    || null;
@@ -351,7 +352,7 @@ async function doAddPurchase() {
   const shares = parseFloat(document.getElementById('p-shares').value);
   const price  = parseFloat(document.getElementById('p-price').value);
   if (!date || !shares || !price) { FF.toast('Fill in all fields', 'error'); return; }
-  await FF.post('/api/ivv-purchases', { purchase_date: date, shares, price_usd: price });
+  await FF.post('/api/ivv-purchases', { purchase_date: date, shares, price_usd: price, child: CHILD });
   document.getElementById('purchase-form').style.display = 'none';
   FF.toast('Purchase saved!');
   await loadAll();
