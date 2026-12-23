@@ -3,3 +3,4 @@ requests==2.31.0
 gunicorn==21.2.0
 Werkzeug==2.3.7
 pg8000==1.30.5
+scramp==1.4.18
