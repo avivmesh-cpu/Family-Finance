@@ -125,6 +125,17 @@ function updateSavingsChart() {
   rateEl.style.color = curRate >= 20 ? 'var(--green)' : curRate >= 10 ? 'var(--gold)' : 'var(--red)';
   document.getElementById('kpi-saved').className = 'kpi-value ' + (curSaved >= 0 ? 'green' : 'red');
 
+  // Account types were written in two vocabularies over time
+  // (bank/stocks/education and liquid/investment/pension), so classify
+  // by type with a name fallback instead of matching one vocabulary.
+  const assetClass = a => {
+    const t=(a.account_type||'').toLowerCase(), n=(a.account_name||'').toLowerCase();
+    if (t==='education'||t==='pension'||n.includes('education fund')) return 'education';
+    if (t==='stocks'||t==='investment'||n.includes('ibi')) return 'stocks';
+    if (t==='bank'||t==='liquid') return 'bank';
+    return 'other';
+  };
+
   const assetKeys = Object.keys(assetsHistory).sort();
   let latestAssets=0, latestBank=0, latestStocks=0;
   const latestMonthKey = assetKeys.length ? assetKeys[assetKeys.length-1] : null;
@@ -132,8 +143,8 @@ function updateSavingsChart() {
     const [ly,lm] = latestMonthKey.split('-');
     const lma = allAssets.filter(a=>a.year===+ly&&a.month===+lm);
     latestAssets = Object.values(assetsHistory[latestMonthKey]).reduce((a,b)=>a+b,0);
-    latestBank   = lma.filter(a=>a.account_type==='bank').reduce((s,a)=>s+a.balance,0);
-    latestStocks = lma.filter(a=>a.account_type==='stocks').reduce((s,a)=>s+a.balance,0);
+    latestBank   = lma.filter(a=>assetClass(a)==='bank').reduce((s,a)=>s+a.balance,0);
+    latestStocks = lma.filter(a=>assetClass(a)==='stocks').reduce((s,a)=>s+a.balance,0);
   }
   document.getElementById('kpi-assets').textContent = FF.ils(latestAssets);
   let latestMortgage=0;
@@ -229,7 +240,7 @@ function updateSavingsChart() {
   const typeTotals=typeKeys.map(type=>{
     if(!latestMonthKey)return 0;
     const[ly,lm]=latestMonthKey.split('-');
-    return allAssets.filter(a=>a.year===+ly&&a.month===+lm&&a.account_type===type).reduce((s,a)=>s+a.balance,0);
+    return allAssets.filter(a=>a.year===+ly&&a.month===+lm&&assetClass(a)===type).reduce((s,a)=>s+a.balance,0);
   });
   new Chart(document.getElementById('assets-pie-chart').getContext('2d'),{type:'doughnut',
     data:{labels:typeKeys.map(k=>typeLabels[k]),datasets:[{data:typeTotals,backgroundColor:typeColors,borderWidth:2,borderColor:'#1f2434'}]},
@@ -241,8 +252,8 @@ function updateSavingsChart() {
   const nwData=nwKeys.map(k=>{
     const[ky,km]=k.split('-');
     const ma=allAssets.filter(a=>a.year===+ky&&a.month===+km);
-    return ma.filter(a=>a.account_type==='bank').reduce((s,a)=>s+a.balance,0)+
-           ma.filter(a=>a.account_type==='stocks').reduce((s,a)=>s+a.balance,0);
+    return ma.filter(a=>assetClass(a)==='bank').reduce((s,a)=>s+a.balance,0)+
+           ma.filter(a=>assetClass(a)==='stocks').reduce((s,a)=>s+a.balance,0);
   });
   const ctx4=document.getElementById('networth-chart').getContext('2d');
   new Chart(ctx4,{type:'line',data:{
